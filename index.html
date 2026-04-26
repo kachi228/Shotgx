@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Shotgx | Evolution</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700&display=swap');
+        * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; touch-action: none; }
+        body { background: #020204; color: #eee; font-family: 'Orbitron', sans-serif; overflow: hidden; }
+        canvas { display: block; cursor: crosshair; }
+
+        .overlay { position: absolute; inset: 0; background: rgba(0,0,0,0.95); display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 100; text-align: center; padding: 20px; }
+        .hidden { display: none !important; }
+        
+        h1 { font-size: clamp(24px, 8vw, 48px); color: #0f6; text-shadow: 0 0 20px #0f6; margin-bottom: 20px; }
+        .btn { padding: 15px 40px; background: #0f6; color: #000; border: none; font-family: inherit; font-weight: bold; cursor: pointer; border-radius: 4px; margin: 10px; transition: 0.2s; }
+        .btn:hover { transform: scale(1.05); background: #fff; }
+        .btn:disabled { background: #333; color: #666; cursor: not-allowed; }
+
+        #hero-grid { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; max-width: 1000px; }
+        .hero-card { background: #111; border: 2px solid #222; padding: 12px; cursor: pointer; border-radius: 8px; width: 160px; text-align: left; position: relative; }
+        .hero-card.locked { opacity: 0.4; filter: grayscale(1); }
+        .hero-card.selected { border-color: #0f6; background: #052010; }
+        .lock-msg { font-size: 9px; color: #f44; margin-top: 5px; }
+
+        #hud { position: absolute; top: 15px; width: 100%; display: flex; justify-content: space-between; padding: 0 20px; pointer-events: none; z-index: 50; }
+        .stat-box { background: rgba(0,0,0,0.8); padding: 8px 15px; border-bottom: 3px solid #0f6; }
+        #next-round-timer { position: absolute; top: 80px; width: 100%; text-align: center; color: gold; font-size: 20px; font-weight: bold; }
+
+        .joy-container { position: absolute; bottom: 40px; width: 120px; height: 120px; background: rgba(255,255,255,0.05); border: 2px solid #444; border-radius: 50%; pointer-events: auto; }
+        #move-joy { left: 30px; } #aim-joy { right: 30px; }
+        .knob { position: absolute; top: 50%; left: 50%; width: 40px; height: 40px; background: #fff; border-radius: 50%; transform: translate(-50%, -50%); opacity: 0.3; }
+        #ability-btns { position: absolute; bottom: 180px; right: 30px; display: flex; flex-direction: column; gap: 8px; pointer-events: auto; }
+        .a-btn { width: 55px; height: 55px; border-radius: 50%; background: rgba(0,0,0,0.8); border: 2px solid gold; color: gold; font-family: inherit; font-size: 8px; cursor: pointer; }
+        
+        .controls-hint { font-size: 10px; color: #666; margin-top: 10px; }
+    </style>
+</head>
+<body>
+
+<div id="ui-layer">
+    <div id="main-menu" class="overlay">
+        <h1>SHOTGX: EVOLUTION</h1>
+        <p style="color:#888;">HIGH SCORE: ROUND <span id="hi-round">1</span></p>
+        <button class="btn" onclick="showSelection()">PLAY GAME</button>
+        <div class="controls-hint">PC: WASD to Move | MOUSE to Aim & Shoot | 1-2-3 for Abilities</div>
+    </div>
+
+    <div id="selection-screen" class="overlay hidden">
+        <h1>CHOOSE YOUR HERO</h1>
+        <div id="hero-grid"></div>
+        <div style="margin-top:20px;">
+            <button class="btn" style="background:#444; color:#fff;" onclick="location.reload()">BACK</button>
+            <button id="start-btn" class="btn" onclick="startGame()">START MISSION</button>
+        </div>
+    </div>
+
+    <div id="hud" class="hidden">
+        <div class="stat-box">HP: <span id="hp-val">100</span></div>
+        <div id="round-info" style="color:#f33; font-size:20px;">ROUND 1</div>
+        <div class="stat-box">KILLS: <span id="kill-count">0</span></div>
+    </div>
+    <div id="next-round-timer"></div>
+
+    <div id="mobile-ui" class="hidden">
+        <div id="move-joy" class="joy-container"><div class="knob"></div></div>
+        <div id="aim-joy" class="joy-container"><div class="knob"></div></div>
+        <div id="ability-btns">
+            <button class="a-btn" onclick="useAbility(0)"><span id="ab-0-n">ABIL 1</span><br>[1]</button>
+            <button class="a-btn" onclick="useAbility(1)"><span id="ab-1-n">ABIL 2</span><br>[2]</button>
+            <button class="a-btn" onclick="useAbility(2)"><span id="ab-2-n">ULTI</span><br>[3]</button>
+        </div>
+    </div>
+
+    <div id="game-over" class="overlay hidden">
+        <h1 style="color:#f33;">MISSION FAILED</h1>
+        <p id="final-stats"></p>
+        <button class="btn" onclick="location.reload()">MAIN MENU</button>
+    </div>
+</div>
+
+<canvas id="gameCanvas"></canvas>
+
+<script>
+const HEROES = [
+    { name: 'VORTEX', color: '#a0f', unlock: 1, abils: [{n:'RAFT', t:4}, {n:'PULL SHOT', t:10}, {n:'VORTEX PULL', t:15}], speed: 1.1 },
+    { name: 'HEALER', color: '#0f6', unlock: 2, abils: [{n:'HEAL', t:12}, {n:'PUDDLE', t:15}, {n:'SOFT BUFF', t:25}], speed: 1.2 },
+    { name: 'FLAMER', color: '#f50', unlock: 4, abils: [{n:'FIRE AREA', t:8}, {n:'FLAME SHOT', t:12}, {n:'TAKEOVER', t:45}], speed: 1.1 },
+    { name: 'TITAN', color: '#888', unlock: 7, abils: [{n:'TEAM SHIELD', t:15}, {n:'SLOW START', t:12}, {n:'BUFF INVINC', t:30}], speed: 0.8 },
+    { name: 'SHADOW', color: '#333', unlock: 10, abils: [{n:'CLOAK', t:60}, {n:'PUNCH', t:8}, {n:'SHADOW FORM', t:40}], speed: 1.3 }
+];
+
+const ZOMBIES = [
+    { n: 'SHAMBLER', c: '#4a4', hp: 30, spd: 0.15, dmg: 4 },
+    { n: 'SPRINTER', c: '#8f4', hp: 15, spd: 0.4, dmg: 6 },
+    { n: 'TANK', c: '#242', hp: 200, spd: 0.1, dmg: 15, sz: 30 },
+    { n: 'STALKER', c: '#f0f', hp: 40, spd: 0.2, dmg: 8, ranged: true }
+];
+
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+let W, H, state = { active: false, player: null, humans: [], zombies: [], bullets: [], fx: [], round: 1, kills: 0, sel: 0, nextRoundIn: 0, shadowForm: 0, teamShield: 0 };
+const keys = {};
+const joys = { move: {x:0, y:0, act:false}, aim: {x:0, y:0, act:false} };
+const mouse = { x: 0, y: 0, down: false };
+
+let maxRound = localStorage.getItem('shotgx_maxRound') || 1;
+document.getElementById('hi-round').innerText = maxRound;
+
+function showSelection() {
+    document.getElementById('main-menu').classList.add('hidden');
+    document.getElementById('selection-screen').classList.remove('hidden');
+    const g = document.getElementById('hero-grid');
+    g.innerHTML = '';
+    HEROES.forEach((h, i) => {
+        const isLocked = maxRound < h.unlock;
+        const c = document.createElement('div');
+        c.className = `hero-card ${isLocked ? 'locked' : ''} ${state.sel === i ? 'selected' : ''}`;
+        c.innerHTML = `<strong>${h.name}</strong><br>${h.abils[0].n} / ${h.abils[1].n}`;
+        if(isLocked) c.innerHTML += `<div class="lock-msg">Reach Round ${h.unlock}</div>`;
+        c.onclick = () => { 
+            if(!isLocked) {
+                document.querySelectorAll('.hero-card').forEach(x => x.classList.remove('selected'));
+                c.classList.add('selected');
+                state.sel = i;
+            }
+        };
+        g.appendChild(c);
+    });
+}
+
+class Entity {
+    constructor(x, y, data, team) {
+        this.x = x; this.y = y; this.data = data; this.team = team;
+        this.hp = data.hp || 100; this.maxHp = this.hp;
+        this.vx = 0; this.vy = 0; this.ang = 0;
+        this.cd = [0, 0, 0]; this.lastS = 0;
+        this.pullShot = false; this.flameShot = 0; this.speedBuff = 0;
+        this.invinc = 0; this.cloaked = 0; this.dead = false;
+    }
+
+    update() {
+        if(this.dead) return;
+        this.cd = this.cd.map(c => Math.max(0, c - 16));
+        if(this.flameShot > 0) this.flameShot -= 16;
+        if(this.speedBuff > 0) this.speedBuff -= 16;
+        if(this.invinc > 0) this.invinc -= 16;
+        if(this.cloaked > 0) this.cloaked -= 16;
+
+        if(this.team === 'human') {
+            if(this.isP) this.doInput(); else this.doHumanAI();
+        } else this.doZombieAI();
+
+        let sMult = (this.speedBuff > 0) ? 2 : 1;
+        if(this.data.name === 'TITAN' && (this.cd[1] > 0 || this.invinc > 0)) sMult = 0.3;
+
+        this.vx *= 0.8; this.vy *= 0.8;
+        this.x += this.vx * sMult; this.y += this.vy * sMult;
+        this.x = Math.max(20, Math.min(W-20, this.x));
+        this.y = Math.max(20, Math.min(H-20, this.y));
+    }
+
+    doInput() {
+        const s = this.data.speed;
+        // Movement: Joystick or Keyboard
+        if(joys.move.act) { 
+            this.vx += joys.move.x * s; 
+            this.vy += joys.move.y * s; 
+        } else {
+            if(keys['w'] || keys['arrowup']) this.vy -= s; 
+            if(keys['s'] || keys['arrowdown']) this.vy += s;
+            if(keys['a'] || keys['arrowleft']) this.vx -= s; 
+            if(keys['d'] || keys['arrowright']) this.vx += s;
+        }
+
+        // Aiming & Shooting: Joystick or Mouse
+        if(joys.aim.act) { 
+            this.ang = Math.atan2(joys.aim.y, joys.aim.x); 
+            this.shoot(); 
+        } else {
+            this.ang = Math.atan2(mouse.y - this.y, mouse.x - this.x);
+            if(mouse.down) this.shoot();
+        }
+    }
+
+    doHumanAI() {
+        const tar = state.zombies[0];
+        if(tar && !this.cloaked) {
+            this.ang = Math.atan2(tar.y-this.y, tar.x-this.x);
+            if(Math.hypot(tar.x-this.x, tar.y-this.y) > 150) {
+                this.vx += Math.cos(this.ang)*this.data.speed; this.vy += Math.sin(this.ang)*this.data.speed;
+            }
+            this.shoot();
+            if(Math.random() < 0.005) this.useA(Math.floor(Math.random()*3));
+        } else {
+            let a = Math.atan2(state.player.x-this.x, state.player.y-this.y);
+            if(Math.hypot(state.player.x-this.x, state.player.y-this.y) > 80) {
+                this.vx += Math.cos(a)*this.data.speed; this.vy += Math.sin(a)*this.data.speed;
+            }
+        }
+    }
+
+    doZombieAI() {
+        const targets = state.humans.filter(h => !h.dead && !h.cloaked);
+        if(targets.length === 0) return;
+        const tar = targets.reduce((a, b) => Math.hypot(a.x-this.x, a.y-this.y) < Math.hypot(b.x-this.x, b.y-this.y) ? a : b);
+        this.ang = Math.atan2(tar.y-this.y, tar.x-this.x);
+        
+        let moveS = (state.shadowForm > 0) ? this.data.spd * 0.5 : this.data.spd;
+        state.fx.forEach(f => { if(f.type === 'slow' && Math.hypot(f.x-this.x, f.y-this.y) < f.r) moveS *= 0.3; });
+
+        if(this.data.ranged && Math.hypot(tar.x-this.x, tar.y-this.y) < 250) this.shoot();
+        else {
+            this.vx += Math.cos(this.ang)*moveS; this.vy += Math.sin(this.ang)*moveS;
+            if(Math.hypot(tar.x-this.x, tar.y-this.y) < 25) tar.takeDmg(this.data.dmg/70);
+        }
+    }
+
+    shoot() {
+        if(Date.now() - this.lastS < (this.data.ranged ? 2000 : 300)) return;
+        this.lastS = Date.now();
+        let dmg = (this.flameShot > 0) ? 50 : 15;
+        if(state.shadowForm > 0) dmg = 999;
+        
+        state.bullets.push({ 
+            x:this.x, y:this.y, vx:Math.cos(this.ang)*10, vy:Math.sin(this.ang)*10, 
+            team:this.team, dmg, isPull:this.pullShot, 
+            color: this.flameShot > 0 ? '#f50' : (this.pullShot ? '#a0f' : '#fff'),
+            sz: this.pullShot ? 18 : 5
+        });
+        this.pullShot = false;
+    }
+
+    useA(i) {
+        if(this.cd[i] > 0) return;
+        this.cd[i] = this.data.abils[i].t * 1000;
+        const n = this.data.name;
+        if(n === 'VORTEX') {
+            if(i === 0) { this.x += Math.cos(this.ang)*150; this.y += Math.sin(this.ang)*150; }
+            if(i === 1) this.pullShot = true;
+            if(i === 2) state.fx.push({x:this.x, y:this.y, r:150, m:200, c:'rgba(160,0,255,0.1)', type:'slow', follow:this});
+        }
+        if(n === 'HEALER') {
+            if(i === 0) this.hp = this.maxHp;
+            if(i === 1) state.fx.push({x:this.x, y:this.y, r:100, m:200, c:'rgba(0,255,100,0.1)', type:'heal'});
+            if(i === 2) state.humans.forEach(h => h.speedBuff = 6000);
+        }
+        if(n === 'FLAMER') {
+            if(i === 0) state.fx.push({x:this.x, y:this.y, r:120, m:150, c:'rgba(255,100,0,0.2)', type:'burn'});
+            if(i === 1) this.flameShot = 5000;
+            if(i === 2) state.zombies.forEach(z => z.hp = 1);
+        }
+        if(n === 'TITAN') {
+            if(i === 0) { state.teamShield = 5000; state.fx.push({x:this.x, y:this.y, r:500, m:50, c:'rgba(255,255,255,0.1)', type:'shield'}); }
+            if(i === 1) { state.fx.push({x:this.x, y:this.y, r:150, m:100, c:'rgba(255,0,0,0.2)', type:'killzone'}); }
+            if(i === 2) this.invinc = 20000;
+        }
+        if(n === 'SHADOW') {
+            if(i === 0) this.cloaked = 120000;
+            if(i === 1) { this.x += Math.cos(this.ang)*150; this.y += Math.sin(this.ang)*150; state.fx.push({x:this.x, y:this.y, r:120, m:100, c:'rgba(0,0,0,0.5)', type:'freeze'}); }
+            if(i === 2) state.shadowForm = 15000;
+        }
+    }
+
+    takeDmg(d) {
+        if(this.invinc > 0 || state.teamShield > 0) return false;
+        this.hp -= d; if(this.hp <= 0) { this.dead = true; return true; }
+        return false;
+    }
+
+    draw() {
+        if(this.dead) return;
+        ctx.save(); ctx.translate(this.x, this.y);
+        ctx.fillStyle = '#300'; ctx.fillRect(-15, -25, 30, 4);
+        ctx.fillStyle = this.team === 'human' ? '#0f6' : '#f00';
+        ctx.fillRect(-15, -25, 30 * (this.hp/this.maxHp), 4);
+        ctx.rotate(this.ang);
+        ctx.fillStyle = this.team === 'human' ? (this.cloaked ? 'rgba(255,255,255,0.2)' : this.data.color) : (state.shadowForm > 0 ? '#000' : this.data.c);
+        if(this.invinc > 0 || state.teamShield > 0) { ctx.shadowBlur = 15; ctx.shadowColor = 'gold'; }
+        ctx.fillRect(-9, -9, 18, 18); ctx.restore();
+    }
+}
+
+function spawnWave() {
+    const count = 2 + state.round * 2;
+    for(let i=0; i<count; i++) {
+        let t = 0;
+        if(state.round > 3) t = 1; if(state.round > 6) t = 2; if(state.round > 9) t = 3;
+        const side = Math.random() > 0.5;
+        state.zombies.push(new Entity(side ? W+50 : -50, Math.random()*H, ZOMBIES[t], 'zombie'));
+    }
+}
+
+function startGame() {
+    W = window.innerWidth; H = window.innerHeight; canvas.width = W; canvas.height = H;
+    state.active = true;
+    state.player = new Entity(W/2, H/2, HEROES[state.sel], 'human'); state.player.isP = true;
+    state.humans = [state.player];
+    const pool = HEROES.filter(h => maxRound >= h.unlock);
+    for(let i=0; i<4; i++) state.humans.push(new Entity(W/2, H/2, pool[Math.floor(Math.random()*pool.length)], 'human'));
+    
+    document.getElementById('selection-screen').classList.add('hidden');
+    document.getElementById('hud').classList.remove('hidden');
+    document.getElementById('mobile-ui').classList.remove('hidden');
+    spawnWave(); loop();
+}
+
+function useAbility(i) { if(state.player) state.player.useA(i); }
+
+function loop() {
+    if(!state.active) return;
+    ctx.fillStyle = '#020204'; ctx.fillRect(0,0,W,H);
+
+    if(state.teamShield > 0) state.teamShield -= 16;
+    if(state.shadowForm > 0) state.shadowForm -= 16;
+
+    state.fx.forEach((f, i) => {
+        if(f.follow) { f.x = f.follow.x; f.y = f.follow.y; }
+        ctx.beginPath(); ctx.fillStyle = f.c; ctx.arc(f.x, f.y, f.r, 0, Math.PI*2); ctx.fill();
+        if(f.type === 'heal') state.humans.forEach(h => { if(Math.hypot(h.x-f.x, h.y-f.y) < f.r) h.hp = Math.min(h.maxHp, h.hp + 0.3); });
+        if(f.type === 'burn' || f.type === 'killzone') state.zombies.forEach(z => { if(Math.hypot(z.x-f.x, z.y-f.y) < f.r) z.takeDmg(f.type==='burn'?0.8:5); });
+        if(f.type === 'freeze') state.zombies.forEach(z => { if(Math.hypot(z.x-f.x, z.y-f.y) < f.r) z.vx=z.vy=0; });
+        f.m -= 1; if(f.m <= 0) state.fx.splice(i, 1);
+    });
+
+    state.humans.forEach(h => { h.update(); h.draw(); });
+    state.zombies.forEach((z, i) => { z.update(); z.draw(); if(z.hp <= 0) { state.zombies.splice(i,1); state.kills++; } });
+    
+    state.bullets.forEach((b, i) => {
+        b.x += b.vx; b.y += b.vy; ctx.fillStyle = b.color; ctx.fillRect(b.x-b.sz/2, b.y-b.sz/2, b.sz, b.sz);
+        if(b.team === 'human') {
+            state.zombies.forEach(z => {
+                if(Math.hypot(b.x-z.x, b.y-z.y) < (b.isPull ? 50 : 25)) {
+                    z.takeDmg(b.dmg); if(!b.isPull) b.life = 0;
+                    if(b.isPull) { z.x = b.x; z.y = b.y; }
+                }
+            });
+        } else state.humans.forEach(h => { if(!h.dead && Math.hypot(b.x-h.x, b.y-h.y) < 20) { h.takeDmg(b.dmg); b.life = 0; } });
+        if(b.x < -50 || b.x > W+50 || b.y < -50 || b.y > H+50 || b.life === 0) state.bullets.splice(i,1);
+    });
+
+    if(state.zombies.length === 0 && state.nextRoundIn <= 0) { state.nextRoundIn = 15000; }
+    if(state.nextRoundIn > 0) {
+        state.nextRoundIn -= 16;
+        document.getElementById('next-round-timer').innerText = `NEXT ROUND IN: ${Math.ceil(state.nextRoundIn/1000)}s`;
+        if(state.nextRoundIn <= 0) {
+            state.round++; spawnWave(); 
+            state.humans.forEach(h => { h.dead = false; h.hp = h.maxHp; });
+            document.getElementById('round-info').innerText = 'ROUND ' + state.round;
+            if(state.round > maxRound) { maxRound = state.round; localStorage.setItem('shotgx_maxRound', maxRound); }
+        }
+    } else document.getElementById('next-round-timer').innerText = "";
+
+    document.getElementById('hp-val').innerText = Math.ceil(state.player.hp);
+    document.getElementById('kill-count').innerText = state.kills;
+    [0,1,2].forEach(i => {
+        const btn = document.getElementById('ab-'+i+'-n');
+        btn.innerText = state.player.cd[i] > 0 ? Math.ceil(state.player.cd[i]/1000) : state.player.data.abils[i].n;
+    });
+
+    if(state.player.dead) { state.active = false; document.getElementById('game-over').classList.remove('hidden'); document.getElementById('final-stats').innerText = `ROUNDS: ${state.round} | KILLS: ${state.kills}`; }
+    requestAnimationFrame(loop);
+}
+
+function setupJoy(id, type) {
+    const el = document.getElementById(id); const knob = el.querySelector('.knob');
+    const handle = (e) => {
+        e.preventDefault(); const t = e.touches ? e.touches[0] : e; 
+        const r = el.getBoundingClientRect();
+        let dx = (t.clientX - (r.left + 60))/60, dy = (t.clientY - (r.top + 60))/60;
+        const d = Math.hypot(dx, dy); if(d > 1) { dx /= d; dy /= d; }
+        knob.style.left = (50+dx*40)+'%'; knob.style.top = (50+dy*40)+'%';
+        joys[type] = { x: dx, y: dy, act: true };
+    };
+    el.addEventListener('touchstart', handle); el.addEventListener('touchmove', handle);
+    el.addEventListener('touchend', () => { knob.style.left = '50%'; knob.style.top = '50%'; joys[type].act = false; });
+}
+
+// Global Event Listeners for PC
+window.addEventListener('keydown', e => {
+    keys[e.key.toLowerCase()] = true;
+    if(state.active && state.player) {
+        if(e.key === '1' || e.key === 'q') useAbility(0);
+        if(e.key === '2' || e.key === 'e') useAbility(1);
+        if(e.key === '3' || e.key === 'r') useAbility(2);
+    }
+});
+window.addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
+
+window.addEventListener('mousemove', e => {
+    mouse.x = e.clientX;
+    mouse.y = e.clientY;
+});
+window.addEventListener('mousedown', () => mouse.down = true);
+window.addEventListener('mouseup', () => mouse.down = false);
+
+setupJoy('move-joy', 'move'); 
+setupJoy('aim-joy', 'aim');
+</script>
+</body>
+</html>
